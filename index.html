@@ -8703,7 +8703,7 @@
       /* ========================================================================
          動的フィルター再構築＆検索結果描画
          ======================================================================== */
-      function populateSelect(selectEl, countMap, resetToAll) {
+      function populateSelect(selectEl, countMap, resetToAll, totalCount) {
         if (!selectEl) return;
         const prev = resetToAll ? "ALL" : (selectEl.value || "ALL");
         const entries = Array.from(countMap.entries()).sort(function (a, b) {
@@ -8713,7 +8713,7 @@
         selectEl.innerHTML = "";
         const allOpt = document.createElement("option");
         allOpt.value = "ALL";
-        allOpt.textContent = "すべて (" + currentRoutes.length + ")";
+        allOpt.textContent = "すべて (" + (typeof totalCount === "number" ? totalCount : currentRoutes.length) + ")";
         selectEl.appendChild(allOpt);
 
         entries.forEach(function (pair) {
@@ -8726,25 +8726,71 @@
         selectEl.value = (!resetToAll && prev !== "ALL" && countMap.has(prev)) ? prev : "ALL";
       }
 
-      function rebuildFilterOptions(resetToAll) {
-        const depMap = new Map();
-        const prefMap = new Map();
+      function rebuildFilterOptions(resetToAll, changedBy) {
+        const depEl = document.getElementById("filterDeparture");
+        const prefEl = document.getElementById("filterPref");
+        const seatEl = document.getElementById("filterSeat");
+        const opEl = document.getElementById("filterOperator");
+
+        function updateDepartureSelect(prefValue) {
+          const routesForDep = prefValue === "ALL"
+            ? currentRoutes
+            : currentRoutes.filter(function (r) { return r.destinationPref.indexOf(prefValue) !== -1; });
+          const depMap = new Map();
+          routesForDep.forEach(function (r) {
+            if (r.departure) depMap.set(r.departure, (depMap.get(r.departure) || 0) + 1);
+          });
+          populateSelect(depEl, depMap, resetToAll, routesForDep.length);
+        }
+
+        function updatePrefSelect(depValue) {
+          const routesForPref = depValue === "ALL"
+            ? currentRoutes
+            : currentRoutes.filter(function (r) { return r.departure === depValue; });
+          const prefMap = new Map();
+          routesForPref.forEach(function (r) {
+            r.destinationPref.forEach(function (p) {
+              if (p) prefMap.set(p, (prefMap.get(p) || 0) + 1);
+            });
+          });
+          populateSelect(prefEl, prefMap, resetToAll, routesForPref.length);
+        }
+
+        if (resetToAll) {
+          updateDepartureSelect("ALL");
+          updatePrefSelect("ALL");
+        } else if (changedBy === "pref") {
+          // 降車地（行き先・都道府県）の変更を優先して出発地を絞り込み
+          const selectedPref = prefEl && prefEl.value ? prefEl.value : "ALL";
+          updateDepartureSelect(selectedPref);
+          const effectiveDep = depEl && depEl.value ? depEl.value : "ALL";
+          updatePrefSelect(effectiveDep);
+        } else {
+          // 出発地の変更を優先して降車地（行き先・都道府県）を絞り込み
+          const selectedDep = depEl && depEl.value ? depEl.value : "ALL";
+          updatePrefSelect(selectedDep);
+          const effectivePref = prefEl && prefEl.value ? prefEl.value : "ALL";
+          updateDepartureSelect(effectivePref);
+        }
+
+        const effectiveDep = depEl && depEl.value ? depEl.value : "ALL";
+        const effectivePref = prefEl && prefEl.value ? prefEl.value : "ALL";
+
+        const routesForSub = currentRoutes.filter(function (r) {
+          if (effectiveDep !== "ALL" && r.departure !== effectiveDep) return false;
+          if (effectivePref !== "ALL" && r.destinationPref.indexOf(effectivePref) === -1) return false;
+          return true;
+        });
+
         const seatMap = new Map();
         const opMap = new Map();
-
-        currentRoutes.forEach(function (r) {
-          if (r.departure) depMap.set(r.departure, (depMap.get(r.departure) || 0) + 1);
-          r.destinationPref.forEach(function (p) {
-            if (p) prefMap.set(p, (prefMap.get(p) || 0) + 1);
-          });
+        routesForSub.forEach(function (r) {
           if (r.seatType) seatMap.set(r.seatType, (seatMap.get(r.seatType) || 0) + 1);
           if (r.operator) opMap.set(r.operator, (opMap.get(r.operator) || 0) + 1);
         });
 
-        populateSelect(document.getElementById("filterDeparture"), depMap, resetToAll);
-        populateSelect(document.getElementById("filterPref"), prefMap, resetToAll);
-        populateSelect(document.getElementById("filterSeat"), seatMap, resetToAll);
-        populateSelect(document.getElementById("filterOperator"), opMap, resetToAll);
+        populateSelect(seatEl, seatMap, resetToAll, routesForSub.length);
+        populateSelect(opEl, opMap, resetToAll, routesForSub.length);
       }
 
       function resetAllFilters() {
@@ -9073,7 +9119,15 @@
 
       function bindEvents() {
         document.getElementById("filterKeyword").addEventListener("input", renderRoutes);
-        ["filterDeparture", "filterPref", "filterSeat", "filterOperator", "filterHandbook", "filterDiscountOnly", "filterWebBookingOnly", "filterToilet", "sortSelect"]
+        document.getElementById("filterDeparture").addEventListener("change", function () {
+          rebuildFilterOptions(false, "departure");
+          renderRoutes();
+        });
+        document.getElementById("filterPref").addEventListener("change", function () {
+          rebuildFilterOptions(false, "pref");
+          renderRoutes();
+        });
+        ["filterSeat", "filterOperator", "filterHandbook", "filterDiscountOnly", "filterWebBookingOnly", "filterToilet", "sortSelect"]
           .forEach(function (id) { document.getElementById(id).addEventListener("change", renderRoutes); });
 
         function doReset() { resetAllFilters(); renderRoutes(); }
